@@ -14,7 +14,6 @@ export type RegisterInput = {
   otp: string;
 };
 
-export type AuthStatus = {
-  kind: "success" | "error";
-  message: string;
-};
+export type ApiResult = { success: boolean; message?: string };
+export type LoginResult = ApiResult & { accessToken: string; user: AuthUser };
+export type CurrentUserResult = ApiResult & { user: AuthUser };

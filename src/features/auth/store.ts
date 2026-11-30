@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import type { AuthUser } from "./types";
+import type { AuthUser } from "@/features/auth/types";
 
-type AuthStore = {
+type AuthState = {
   accessToken: string | null;
   user: AuthUser | null;
   setAuth: (accessToken: string, user: AuthUser) => void;
@@ -10,7 +10,7 @@ type AuthStore = {
   clearAuth: () => void;
 };
 
-export const useAuthStore = create<AuthStore>()((set) => ({
+export const useAuthStore = create<AuthState>()((set) => ({
   accessToken: null,
   user: null,
   setAuth: (accessToken, user) => set({ accessToken, user }),

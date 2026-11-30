@@ -1,104 +1,112 @@
 import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { useNavigate } from "react-router-dom";
-import { authService, getAuthErrorMessage } from "../services/authService";
-import type { AuthStatus } from "../types";
-import { StatusMessage } from "./StatusMessage";
-
-const registerSchema = z.object({
-  name: z.string().trim().min(1, "Enter your name").max(100),
-  address: z.string().max(250, "Address must be 250 characters or fewer"),
-  email: z.string().trim().email("Enter a valid email address"),
-  password: z.string().min(12, "Password must be at least 12 characters").refine(
-    (password) => new TextEncoder().encode(password).length <= 72,
-    "Password must be no more than 72 bytes",
-  ),
-  otp: z.string().regex(/^\d{6}$/, "Enter the six-digit code"),
-});
-
-type RegisterValues = z.infer<typeof registerSchema>;
+import { paths } from "@/app/paths";
+import { Button } from "@/components/ui/Button";
+import { StatusMessage, type Status } from "@/components/ui/StatusMessage";
+import { TextField } from "@/components/ui/TextField";
+import { authApi } from "@/features/auth/api/authApi";
+import { registerSchema, type RegisterValues } from "@/features/auth/schemas";
+import { getErrorMessage } from "@/lib/errors";
 
 export const RegisterForm = () => {
   const navigate = useNavigate();
   const [otpSent, setOtpSent] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
-  const [status, setStatus] = useState<AuthStatus | null>(null);
-  const form = useForm<RegisterValues>({
+  const [status, setStatus] = useState<Status | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    trigger,
+    getValues,
+    setValue,
+    formState: { errors, isSubmitting },
+  } = useForm<RegisterValues>({
     resolver: zodResolver(registerSchema),
     defaultValues: { name: "", address: "", email: "", password: "", otp: "" },
   });
 
   const sendOtp = async () => {
-    if (!(await form.trigger("email"))) return;
+    const emailIsValid = await trigger("email");
+    if (!emailIsValid) return;
+
     setSendingOtp(true);
     setStatus(null);
     try {
-      const result = await authService.requestRegistrationOtp(form.getValues("email"));
+      const result = await authApi.requestRegistrationOtp(getValues("email"));
       setOtpSent(true);
       setStatus({ kind: "success", message: result.message ?? "Verification code sent" });
     } catch (error) {
-      setStatus({ kind: "error", message: getAuthErrorMessage(error) });
+      setStatus({ kind: "error", message: getErrorMessage(error) });
     } finally {
       setSendingOtp(false);
     }
   };
 
-  const submitRegistration = async (values: RegisterValues) => {
+  const changeEmail = () => {
+    setOtpSent(false);
+    setValue("otp", "");
     setStatus(null);
-    try {
-      const result = await authService.register(values);
-      setStatus({ kind: "success", message: result.message ?? "Account created. You can now log in." });
-      form.reset();
-      setOtpSent(false);
-      navigate("/login", { replace: true });
-    } catch (error) {
-      setStatus({ kind: "error", message: getAuthErrorMessage(error) });
-    }
   };
 
-  const { errors, isSubmitting } = form.formState;
+  const onSubmit = async (values: RegisterValues) => {
+    setStatus(null);
+    try {
+      await authApi.register(values);
+      navigate(paths.login, { replace: true });
+    } catch (error) {
+      setStatus({ kind: "error", message: getErrorMessage(error) });
+    }
+  };
 
   return (
     <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-200">
       <h2 className="text-xl font-semibold">Create an account</h2>
       <p className="mt-1 text-sm text-gray-600">Request an email code, then enter it to register.</p>
-      <form className="mt-6 space-y-4" noValidate onSubmit={form.handleSubmit(submitRegistration)}>
+
+      <form className="mt-6 space-y-4" noValidate onSubmit={handleSubmit(onSubmit)}>
+        <TextField label="Name" autoComplete="name" error={errors.name?.message} {...register("name")} />
+        <TextField label="Address" autoComplete="street-address" error={errors.address?.message} {...register("address")} />
+
         <div>
-          <label className="mb-1 block text-sm font-medium" htmlFor="name">Name</label>
-          <input id="name" autoComplete="name" className="w-full rounded-lg border border-gray-300 px-3 py-2" {...form.register("name")} />
-          {errors.name && <p className="mt-1 text-sm text-red-600">{errors.name.message}</p>}
-        </div>
-        <div>
-          <label className="mb-1 block text-sm font-medium" htmlFor="address">Address</label>
-          <input id="address" autoComplete="street-address" className="w-full rounded-lg border border-gray-300 px-3 py-2" {...form.register("address")} />
-          {errors.address && <p className="mt-1 text-sm text-red-600">{errors.address.message}</p>}
-        </div>
-        <div>
-          <label className="mb-1 block text-sm font-medium" htmlFor="register-email">Email</label>
-          <input id="register-email" type="email" autoComplete="email" readOnly={otpSent} className="w-full rounded-lg border border-gray-300 px-3 py-2 read-only:bg-gray-100" {...form.register("email")} />
-          {errors.email && <p className="mt-1 text-sm text-red-600">{errors.email.message}</p>}
+          <TextField
+            label="Email"
+            type="email"
+            autoComplete="email"
+            readOnly={otpSent}
+            error={errors.email?.message}
+            {...register("email")}
+          />
           {otpSent ? (
-            <button type="button" className="mt-2 text-sm font-medium text-blue-700 hover:underline" onClick={() => { setOtpSent(false); form.setValue("otp", ""); setStatus(null); }}>Change email</button>
+            <button type="button" className="mt-2 text-sm font-medium text-blue-700 hover:underline" onClick={changeEmail}>
+              Change email
+            </button>
           ) : (
-            <button type="button" disabled={sendingOtp} className="mt-2 rounded-lg bg-gray-100 px-3 py-2 text-sm font-medium hover:bg-gray-200 disabled:opacity-50" onClick={sendOtp}>{sendingOtp ? "Sending code..." : "Send verification code"}</button>
+            <Button type="button" variant="secondary" className="mt-2" loading={sendingOtp} loadingText="Sending code..." onClick={sendOtp}>
+              Send verification code
+            </Button>
           )}
         </div>
+
         {otpSent && (
-          <div>
-            <label className="mb-1 block text-sm font-medium" htmlFor="otp">Verification code</label>
-            <input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="w-full rounded-lg border border-gray-300 px-3 py-2" {...form.register("otp")} />
-            {errors.otp && <p className="mt-1 text-sm text-red-600">{errors.otp.message}</p>}
-          </div>
+          <TextField
+            label="Verification code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            error={errors.otp?.message}
+            {...register("otp")}
+          />
         )}
-        <div>
-          <label className="mb-1 block text-sm font-medium" htmlFor="register-password">Password</label>
-          <input id="register-password" type="password" autoComplete="new-password" className="w-full rounded-lg border border-gray-300 px-3 py-2" {...form.register("password")} />
-          {errors.password && <p className="mt-1 text-sm text-red-600">{errors.password.message}</p>}
-        </div>
+
+        <TextField label="Password" type="password" autoComplete="new-password" error={errors.password?.message} {...register("password")} />
+
         <StatusMessage status={status} />
-        <button type="submit" disabled={!otpSent || isSubmitting} className="w-full rounded-lg bg-blue-700 px-4 py-2.5 font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{isSubmitting ? "Creating account..." : "Register"}</button>
+        <Button type="submit" fullWidth disabled={!otpSent} loading={isSubmitting} loadingText="Creating account...">
+          Register
+        </Button>
       </form>
     </section>
   );

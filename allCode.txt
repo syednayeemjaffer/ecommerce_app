@@ -1,0 +1,910 @@
+# ecommerce_app: Frontend Refactor Spec (for Codex)
+
+## Task
+
+Refactor the project at `ecommerce_app/` (React 19 + Vite + TypeScript + Tailwind v4 + zustand + react-hook-form + zod + axios + react-router-dom) to the exact folder structure and code in this file.
+
+Rules:
+1. Create or overwrite every file listed under "Files" with the exact content given.
+2. Delete every file listed under "Files to delete".
+3. Do NOT change behavior, dependencies, `package.json`, `index.html`, `public/`, or the backend API contract.
+4. Keep the `@/` import alias (configured in `vite.config.ts` and `tsconfig.app.json`).
+5. When finished, run `npm run lint` and `npm run build`, and fix any errors without changing the structure.
+
+## Architecture rules (keep following these for future features)
+
+- `src/pages/*` are thin: they only compose layout and feature components.
+- `src/features/<name>/` owns its own API calls, store, schemas, hooks, and components. New features (products, cart, orders) must be added as `features/products/`, `features/cart/`, etc. in the same style.
+- `src/components/` holds only generic UI with no business logic.
+- `src/lib/` holds shared infrastructure (HTTP client, env, error helpers).
+- `src/app/` holds app shell: root component, routes, route paths, route guards.
+
+## Target structure
+
+```
+src/
+├── main.tsx
+├── vite-env.d.ts
+├── index.css                      (unchanged)
+├── app/
+│   ├── App.tsx
+│   ├── AppRoutes.tsx
+│   ├── paths.ts
+│   └── guards/
+│       ├── ProtectedRoute.tsx
+│       └── GuestRoute.tsx
+├── components/
+│   ├── layout/AuthLayout.tsx
+│   └── ui/
+│       ├── Button.tsx
+│       ├── TextField.tsx
+│       └── StatusMessage.tsx
+├── features/
+│   └── auth/
+│       ├── api/authApi.ts
+│       ├── components/
+│       │   ├── LoginForm.tsx
+│       │   └── RegisterForm.tsx
+│       ├── hooks/useRestoreSession.ts
+│       ├── schemas.ts
+│       ├── store.ts
+│       └── types.ts
+├── lib/
+│   ├── env.ts
+│   ├── errors.ts
+│   └── http.ts
+└── pages/
+    ├── LoginPage.tsx
+    ├── RegisterPage.tsx
+    ├── AccountPage.tsx
+    └── NotFoundPage.tsx
+```
+
+## Files to delete
+
+- `src/App.tsx`
+- `src/routes/AppRoutes.tsx`
+- `src/routes/ProtectedRoute.tsx`
+- `src/lib/apiClient.ts`
+- `src/features/auth/services/authService.ts`
+- `src/features/auth/hooks/useAuth.ts`
+- `src/features/auth/components/StatusMessage.tsx`
+- `src/pages/Login.tsx`
+- `src/pages/Register.tsx`
+- `src/pages/Account.tsx`
+- `src/pages/NotFound.tsx`
+
+(Remove any directories left empty, e.g. `src/routes/`, `src/features/auth/services/`.)
+
+---
+
+# Files
+
+## FILE: vite.config.ts
+
+```ts
+import { fileURLToPath, URL } from "node:url";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+  },
+});
+```
+
+## FILE: tsconfig.app.json
+
+```json
+{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "esnext",
+    "types": ["vite/client"],
+    "allowArbitraryExtensions": true,
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["src"]
+}
+```
+
+## FILE: src/vite-env.d.ts
+
+```ts
+/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  readonly VITE_AUTH_API_BASE_URL?: string;
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+```
+
+## FILE: src/main.tsx
+
+```tsx
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router-dom";
+import { App } from "@/app/App";
+import "./index.css";
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <App />
+    </BrowserRouter>
+  </StrictMode>,
+);
+```
+
+## FILE: src/app/paths.ts
+
+```ts
+export const paths = {
+  home: "/",
+  login: "/login",
+  register: "/register",
+  account: "/account",
+} as const;
+```
+
+## FILE: src/app/App.tsx
+
+```tsx
+import { AppRoutes } from "@/app/AppRoutes";
+import { useRestoreSession } from "@/features/auth/hooks/useRestoreSession";
+
+export const App = () => {
+  const isRestoring = useRestoreSession();
+
+  if (isRestoring) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-gray-100">
+        <p className="text-gray-600">Checking your session...</p>
+      </main>
+    );
+  }
+
+  return <AppRoutes />;
+};
+```
+
+## FILE: src/app/AppRoutes.tsx
+
+```tsx
+import { Navigate, Route, Routes } from "react-router-dom";
+import { GuestRoute } from "@/app/guards/GuestRoute";
+import { ProtectedRoute } from "@/app/guards/ProtectedRoute";
+import { paths } from "@/app/paths";
+import AccountPage from "@/pages/AccountPage";
+import LoginPage from "@/pages/LoginPage";
+import NotFoundPage from "@/pages/NotFoundPage";
+import RegisterPage from "@/pages/RegisterPage";
+
+export const AppRoutes = () => (
+  <Routes>
+    <Route path={paths.home} element={<Navigate to={paths.login} replace />} />
+
+    {/* Only for logged-out users */}
+    <Route element={<GuestRoute />}>
+      <Route path={paths.login} element={<LoginPage />} />
+      <Route path={paths.register} element={<RegisterPage />} />
+    </Route>
+
+    {/* Only for logged-in users */}
+    <Route element={<ProtectedRoute />}>
+      <Route path={paths.account} element={<AccountPage />} />
+    </Route>
+
+    <Route path="*" element={<NotFoundPage />} />
+  </Routes>
+);
+```
+
+## FILE: src/app/guards/ProtectedRoute.tsx
+
+```tsx
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { paths } from "@/app/paths";
+import { useAuthStore } from "@/features/auth/store";
+
+export const ProtectedRoute = () => {
+  const isAuthenticated = useAuthStore((state) => Boolean(state.accessToken && state.user));
+  const location = useLocation();
+
+  if (!isAuthenticated) {
+    return <Navigate to={paths.login} replace state={{ from: location }} />;
+  }
+  return <Outlet />;
+};
+```
+
+## FILE: src/app/guards/GuestRoute.tsx
+
+```tsx
+import { Navigate, Outlet, useLocation, type Location } from "react-router-dom";
+import { paths } from "@/app/paths";
+import { useAuthStore } from "@/features/auth/store";
+
+export const GuestRoute = () => {
+  const isAuthenticated = useAuthStore((state) => Boolean(state.accessToken && state.user));
+  const location = useLocation();
+
+  if (isAuthenticated) {
+    // Send the user back to where they came from, or to the account page.
+    const from = (location.state as { from?: Location } | null)?.from?.pathname;
+    return <Navigate to={from ?? paths.account} replace />;
+  }
+  return <Outlet />;
+};
+```
+
+## FILE: src/lib/env.ts
+
+```ts
+export const env = {
+  apiBaseUrl: import.meta.env.VITE_AUTH_API_BASE_URL || "http://localhost:3000",
+};
+```
+
+## FILE: src/lib/errors.ts
+
+```ts
+import axios from "axios";
+
+export const getErrorMessage = (error: unknown): string => {
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message || error.message;
+  }
+  return error instanceof Error ? error.message : "Something went wrong";
+};
+```
+
+## FILE: src/lib/http.ts
+
+```ts
+import axios, { type InternalAxiosRequestConfig } from "axios";
+import { useAuthStore } from "@/features/auth/store";
+import { env } from "@/lib/env";
+
+export const http = axios.create({
+  baseURL: env.apiBaseUrl,
+  timeout: 15_000,
+  withCredentials: true, // sends the refresh-token cookie
+  headers: { "Content-Type": "application/json" },
+});
+
+const REFRESH_URL = "/api/auth/refresh";
+
+// A 401 from these endpoints is a real error, not an expired token.
+const NO_REFRESH_URLS = [
+  "/api/auth/request-registration-otp",
+  "/api/auth/register",
+  "/api/auth/login",
+  REFRESH_URL,
+  "/api/auth/logout",
+];
+
+// If several requests need a new token at once, they all share one refresh call.
+let refreshInFlight: Promise<string> | null = null;
+
+export const refreshAccessToken = (): Promise<string> => {
+  refreshInFlight ??= http
+    .post<{ accessToken: string }>(REFRESH_URL)
+    .then(({ data }) => {
+      useAuthStore.getState().setAccessToken(data.accessToken);
+      return data.accessToken;
+    })
+    .catch((error: unknown) => {
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+        useAuthStore.getState().clearAuth();
+      }
+      throw error;
+    })
+    .finally(() => {
+      refreshInFlight = null;
+    });
+
+  return refreshInFlight;
+};
+
+// Attach the access token to every request.
+http.interceptors.request.use((config) => {
+  const { accessToken } = useAuthStore.getState();
+  if (accessToken) config.headers.set("Authorization", `Bearer ${accessToken}`);
+  return config;
+});
+
+// On 401: refresh the token once, then retry the original request.
+type RetryableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
+
+http.interceptors.response.use(
+  (response) => response,
+  async (error: unknown) => {
+    if (!axios.isAxiosError(error) || error.response?.status !== 401) throw error;
+
+    const request = error.config as RetryableConfig | undefined;
+    const url = request?.url ?? "";
+    const canRetry = request && !request._retried && !NO_REFRESH_URLS.some((p) => url.includes(p));
+    if (!canRetry) throw error;
+
+    request._retried = true;
+    const accessToken = await refreshAccessToken();
+    request.headers.set("Authorization", `Bearer ${accessToken}`);
+    return http(request);
+  },
+);
+```
+
+## FILE: src/features/auth/types.ts
+
+```ts
+export type AuthUser = {
+  id: string;
+  name: string;
+  address: string;
+  email: string;
+  role: string;
+};
+
+export type RegisterInput = {
+  name: string;
+  address?: string;
+  email: string;
+  password: string;
+  otp: string;
+};
+
+export type ApiResult = { success: boolean; message?: string };
+export type LoginResult = ApiResult & { accessToken: string; user: AuthUser };
+export type CurrentUserResult = ApiResult & { user: AuthUser };
+```
+
+## FILE: src/features/auth/store.ts
+
+```ts
+import { create } from "zustand";
+import type { AuthUser } from "@/features/auth/types";
+
+type AuthState = {
+  accessToken: string | null;
+  user: AuthUser | null;
+  setAuth: (accessToken: string, user: AuthUser) => void;
+  setAccessToken: (accessToken: string) => void;
+  setUser: (user: AuthUser) => void;
+  clearAuth: () => void;
+};
+
+export const useAuthStore = create<AuthState>()((set) => ({
+  accessToken: null,
+  user: null,
+  setAuth: (accessToken, user) => set({ accessToken, user }),
+  setAccessToken: (accessToken) => set({ accessToken }),
+  setUser: (user) => set({ user }),
+  clearAuth: () => set({ accessToken: null, user: null }),
+}));
+```
+
+## FILE: src/features/auth/schemas.ts
+
+```ts
+import { z } from "zod";
+
+export const loginSchema = z.object({
+  email: z.email("Enter a valid email address"),
+  password: z.string().min(1, "Enter your password"),
+});
+export type LoginValues = z.infer<typeof loginSchema>;
+
+export const registerSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name").max(100),
+  address: z.string().max(250, "Address must be 250 characters or fewer"),
+  email: z.email("Enter a valid email address"),
+  password: z
+    .string()
+    .min(12, "Password must be at least 12 characters")
+    .refine((value) => new TextEncoder().encode(value).length <= 72, "Password must be no more than 72 bytes"),
+  otp: z.string().regex(/^\d{6}$/, "Enter the six-digit code"),
+});
+export type RegisterValues = z.infer<typeof registerSchema>;
+```
+
+## FILE: src/features/auth/api/authApi.ts
+
+```ts
+import { http } from "@/lib/http";
+import type { ApiResult, CurrentUserResult, LoginResult, RegisterInput } from "@/features/auth/types";
+
+export const authApi = {
+  requestRegistrationOtp: async (email: string) =>
+    (await http.post<ApiResult>("/api/auth/request-registration-otp", { email })).data,
+
+  register: async (input: RegisterInput) =>
+    (await http.post<ApiResult>("/api/auth/register", input)).data,
+
+  login: async (email: string, password: string) =>
+    (await http.post<LoginResult>("/api/auth/login", { email, password })).data,
+
+  // The access token is added by the request interceptor in lib/http.ts.
+  getCurrentUser: async () =>
+    (await http.get<CurrentUserResult>("/api/auth/me")).data,
+
+  logout: async () =>
+    (await http.post<ApiResult>("/api/auth/logout")).data,
+};
+```
+
+## FILE: src/features/auth/hooks/useRestoreSession.ts
+
+```ts
+import { useEffect, useState } from "react";
+import { authApi } from "@/features/auth/api/authApi";
+import { useAuthStore } from "@/features/auth/store";
+import { refreshAccessToken } from "@/lib/http";
+
+/** On page load, try to log the user back in using the refresh-token cookie. */
+export const useRestoreSession = (): boolean => {
+  const setUser = useAuthStore((state) => state.setUser);
+  const clearAuth = useAuthStore((state) => state.clearAuth);
+  const [isRestoring, setIsRestoring] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const restore = async () => {
+      try {
+        await refreshAccessToken();
+        const { user } = await authApi.getCurrentUser();
+        if (!cancelled) setUser(user);
+      } catch {
+        if (!cancelled) clearAuth();
+      } finally {
+        if (!cancelled) setIsRestoring(false);
+      }
+    };
+
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [setUser, clearAuth]);
+
+  return isRestoring;
+};
+```
+
+## FILE: src/features/auth/components/LoginForm.tsx
+
+```tsx
+import { useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { Button } from "@/components/ui/Button";
+import { StatusMessage, type Status } from "@/components/ui/StatusMessage";
+import { TextField } from "@/components/ui/TextField";
+import { authApi } from "@/features/auth/api/authApi";
+import { loginSchema, type LoginValues } from "@/features/auth/schemas";
+import { useAuthStore } from "@/features/auth/store";
+import { getErrorMessage } from "@/lib/errors";
+
+export const LoginForm = () => {
+  const setAuth = useAuthStore((state) => state.setAuth);
+  const [status, setStatus] = useState<Status | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<LoginValues>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { email: "", password: "" },
+  });
+
+  // After setAuth, GuestRoute redirects the user automatically.
+  const onSubmit = async ({ email, password }: LoginValues) => {
+    setStatus(null);
+    try {
+      const { accessToken, user } = await authApi.login(email, password);
+      setAuth(accessToken, user);
+    } catch (error) {
+      setStatus({ kind: "error", message: getErrorMessage(error) });
+    }
+  };
+
+  return (
+    <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-200">
+      <h2 className="text-xl font-semibold">Log in</h2>
+      <p className="mt-1 text-sm text-gray-600">Sign in with your email and password.</p>
+
+      <form className="mt-6 space-y-4" noValidate onSubmit={handleSubmit(onSubmit)}>
+        <TextField label="Email" type="email" autoComplete="email" error={errors.email?.message} {...register("email")} />
+        <TextField label="Password" type="password" autoComplete="current-password" error={errors.password?.message} {...register("password")} />
+        <StatusMessage status={status} />
+        <Button type="submit" fullWidth loading={isSubmitting} loadingText="Logging in...">
+          Log in
+        </Button>
+      </form>
+    </section>
+  );
+};
+```
+
+## FILE: src/features/auth/components/RegisterForm.tsx
+
+```tsx
+import { useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { useNavigate } from "react-router-dom";
+import { paths } from "@/app/paths";
+import { Button } from "@/components/ui/Button";
+import { StatusMessage, type Status } from "@/components/ui/StatusMessage";
+import { TextField } from "@/components/ui/TextField";
+import { authApi } from "@/features/auth/api/authApi";
+import { registerSchema, type RegisterValues } from "@/features/auth/schemas";
+import { getErrorMessage } from "@/lib/errors";
+
+export const RegisterForm = () => {
+  const navigate = useNavigate();
+  const [otpSent, setOtpSent] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    trigger,
+    getValues,
+    setValue,
+    formState: { errors, isSubmitting },
+  } = useForm<RegisterValues>({
+    resolver: zodResolver(registerSchema),
+    defaultValues: { name: "", address: "", email: "", password: "", otp: "" },
+  });
+
+  const sendOtp = async () => {
+    const emailIsValid = await trigger("email");
+    if (!emailIsValid) return;
+
+    setSendingOtp(true);
+    setStatus(null);
+    try {
+      const result = await authApi.requestRegistrationOtp(getValues("email"));
+      setOtpSent(true);
+      setStatus({ kind: "success", message: result.message ?? "Verification code sent" });
+    } catch (error) {
+      setStatus({ kind: "error", message: getErrorMessage(error) });
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const changeEmail = () => {
+    setOtpSent(false);
+    setValue("otp", "");
+    setStatus(null);
+  };
+
+  const onSubmit = async (values: RegisterValues) => {
+    setStatus(null);
+    try {
+      await authApi.register(values);
+      navigate(paths.login, { replace: true });
+    } catch (error) {
+      setStatus({ kind: "error", message: getErrorMessage(error) });
+    }
+  };
+
+  return (
+    <section className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-200">
+      <h2 className="text-xl font-semibold">Create an account</h2>
+      <p className="mt-1 text-sm text-gray-600">Request an email code, then enter it to register.</p>
+
+      <form className="mt-6 space-y-4" noValidate onSubmit={handleSubmit(onSubmit)}>
+        <TextField label="Name" autoComplete="name" error={errors.name?.message} {...register("name")} />
+        <TextField label="Address" autoComplete="street-address" error={errors.address?.message} {...register("address")} />
+
+        <div>
+          <TextField
+            label="Email"
+            type="email"
+            autoComplete="email"
+            readOnly={otpSent}
+            error={errors.email?.message}
+            {...register("email")}
+          />
+          {otpSent ? (
+            <button type="button" className="mt-2 text-sm font-medium text-blue-700 hover:underline" onClick={changeEmail}>
+              Change email
+            </button>
+          ) : (
+            <Button type="button" variant="secondary" className="mt-2" loading={sendingOtp} loadingText="Sending code..." onClick={sendOtp}>
+              Send verification code
+            </Button>
+          )}
+        </div>
+
+        {otpSent && (
+          <TextField
+            label="Verification code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            error={errors.otp?.message}
+            {...register("otp")}
+          />
+        )}
+
+        <TextField label="Password" type="password" autoComplete="new-password" error={errors.password?.message} {...register("password")} />
+
+        <StatusMessage status={status} />
+        <Button type="submit" fullWidth disabled={!otpSent} loading={isSubmitting} loadingText="Creating account...">
+          Register
+        </Button>
+      </form>
+    </section>
+  );
+};
+```
+
+## FILE: src/components/ui/Button.tsx
+
+```tsx
+import type { ComponentProps } from "react";
+
+type ButtonProps = ComponentProps<"button"> & {
+  variant?: "primary" | "secondary";
+  fullWidth?: boolean;
+  loading?: boolean;
+  loadingText?: string;
+};
+
+const variants = {
+  primary: "bg-gray-900 text-white hover:bg-gray-800 px-4 py-2.5",
+  secondary: "bg-gray-100 text-gray-900 hover:bg-gray-200 px-3 py-2 text-sm",
+};
+
+export const Button = ({
+  variant = "primary",
+  fullWidth,
+  loading,
+  loadingText,
+  disabled,
+  className = "",
+  children,
+  ...props
+}: ButtonProps) => (
+  <button
+    disabled={disabled || loading}
+    className={`rounded-lg font-medium disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${fullWidth ? "w-full" : ""} ${className}`}
+    {...props}
+  >
+    {loading && loadingText ? loadingText : children}
+  </button>
+);
+```
+
+## FILE: src/components/ui/TextField.tsx
+
+```tsx
+import { useId, type ComponentProps } from "react";
+
+type TextFieldProps = ComponentProps<"input"> & {
+  label: string;
+  error?: string;
+};
+
+export const TextField = ({ label, error, id, className = "", ...props }: TextFieldProps) => {
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
+  const errorId = `${inputId}-error`;
+
+  return (
+    <div>
+      <label htmlFor={inputId} className="mb-1 block text-sm font-medium">
+        {label}
+      </label>
+      <input
+        id={inputId}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined}
+        className={`w-full rounded-lg border border-gray-300 px-3 py-2 read-only:bg-gray-100 ${className}`}
+        {...props}
+      />
+      {error && (
+        <p id={errorId} className="mt-1 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+};
+```
+
+## FILE: src/components/ui/StatusMessage.tsx
+
+```tsx
+export type Status = { kind: "success" | "error"; message: string };
+
+export const StatusMessage = ({ status }: { status: Status | null }) => {
+  if (!status) return null;
+
+  const color = status.kind === "success" ? "text-green-700" : "text-red-600";
+  return (
+    <p role="status" className={`text-sm ${color}`}>
+      {status.message}
+    </p>
+  );
+};
+```
+
+## FILE: src/components/layout/AuthLayout.tsx
+
+```tsx
+import type { ReactNode } from "react";
+
+type AuthLayoutProps = {
+  title: string;
+  subtitle: string;
+  footer: ReactNode;
+  children: ReactNode;
+};
+
+export const AuthLayout = ({ title, subtitle, footer, children }: AuthLayoutProps) => (
+  <main className="min-h-screen bg-gray-100 px-4 py-10">
+    <div className="mx-auto max-w-md">
+      <header className="mb-6 text-center">
+        <h1 className="text-3xl font-bold">{title}</h1>
+        <p className="mt-2 text-gray-600">{subtitle}</p>
+      </header>
+      {children}
+      <p className="mt-5 text-center text-sm text-gray-600">{footer}</p>
+    </div>
+  </main>
+);
+```
+
+## FILE: src/pages/LoginPage.tsx
+
+```tsx
+import { Link } from "react-router-dom";
+import { paths } from "@/app/paths";
+import { AuthLayout } from "@/components/layout/AuthLayout";
+import { LoginForm } from "@/features/auth/components/LoginForm";
+
+const LoginPage = () => (
+  <AuthLayout
+    title="Welcome back"
+    subtitle="Log in to your ecommerce account."
+    footer={
+      <>
+        New here?{" "}
+        <Link className="font-medium text-blue-700 hover:underline" to={paths.register}>
+          Create an account
+        </Link>
+      </>
+    }
+  >
+    <LoginForm />
+  </AuthLayout>
+);
+
+export default LoginPage;
+```
+
+## FILE: src/pages/RegisterPage.tsx
+
+```tsx
+import { Link } from "react-router-dom";
+import { paths } from "@/app/paths";
+import { AuthLayout } from "@/components/layout/AuthLayout";
+import { RegisterForm } from "@/features/auth/components/RegisterForm";
+
+const RegisterPage = () => (
+  <AuthLayout
+    title="Create your account"
+    subtitle="Register with your email address."
+    footer={
+      <>
+        Already have an account?{" "}
+        <Link className="font-medium text-blue-700 hover:underline" to={paths.login}>
+          Log in
+        </Link>
+      </>
+    }
+  >
+    <RegisterForm />
+  </AuthLayout>
+);
+
+export default RegisterPage;
+```
+
+## FILE: src/pages/AccountPage.tsx
+
+```tsx
+import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { authApi } from "@/features/auth/api/authApi";
+import { useAuthStore } from "@/features/auth/store";
+import { getErrorMessage } from "@/lib/errors";
+
+const AccountPage = () => {
+  const user = useAuthStore((state) => state.user);
+  const clearAuth = useAuthStore((state) => state.clearAuth);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleLogout = async () => {
+    setError(null);
+    try {
+      await authApi.logout();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      clearAuth(); // always log out locally, even if the server call fails
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-gray-100 px-4 py-10">
+      <section className="mx-auto max-w-md rounded-2xl bg-white p-6 shadow-sm ring-1 ring-gray-200">
+        <h1 className="text-2xl font-semibold">Welcome, {user?.name}</h1>
+        <p className="mt-2 text-gray-600">{user?.email}</p>
+        {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+        <Button className="mt-6" onClick={handleLogout}>
+          Log out
+        </Button>
+      </section>
+    </main>
+  );
+};
+
+export default AccountPage;
+```
+
+## FILE: src/pages/NotFoundPage.tsx
+
+```tsx
+import { Link } from "react-router-dom";
+import { paths } from "@/app/paths";
+
+const NotFoundPage = () => (
+  <main className="flex min-h-screen flex-col items-center justify-center bg-gray-100 px-4 text-center">
+    <h1 className="text-3xl font-bold">Page not found</h1>
+    <Link className="mt-4 text-blue-700 hover:underline" to={paths.login}>
+      Go to login
+    </Link>
+  </main>
+);
+
+export default NotFoundPage;
+```
+
+---
+
+## Final checklist for Codex
+
+- [ ] All files above created, all listed files deleted, no leftover imports of removed files.
+- [ ] `src/index.css`, `index.html`, `package.json`, `tsconfig.json`, `tsconfig.node.json` untouched.
+- [ ] `npm run lint` passes.
+- [ ] `npm run build` passes (`tsc -b && vite build`).
+- [ ] Behavior unchanged: register with email OTP, login redirects to `/account` (or the page the user came from), refresh of `/account` restores the session, logout clears auth, and logged-in users visiting `/login` or `/register` are redirected to `/account`.
